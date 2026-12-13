@@ -1,0 +1,84 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Decode signing keystore
+        run: base64 -d signing/keystore.b64 > /tmp/keystore.p12
+
+      - name: Build release APK
+        working-directory: android
+        env:
+          KEYSTORE_PATH: /tmp/keystore.p12
+          KEYSTORE_PASSWORD: riji-diary-2026
+          KEY_ALIAS: riji
+          KEY_PASSWORD: riji-diary-2026
+        run: gradle assembleRelease --no-daemon
+
+      - name: Collect APK as RiJi.apk
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk RiJi.apk
+          ls -lh RiJi.apk
+
+      - name: Read version
+        id: version
+        run: |
+          VERSION_NAME=$(python3 -c "import json; print(json.load(open('version.json'))['versionName'])")
+          VERSION_CODE=$(python3 -c "import json; print(json.load(open('version.json'))['versionCode'])")
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "Building v$VERSION_NAME (code $VERSION_CODE)"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RiJi-apk
+          path: RiJi.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          TAG="v$VERSION_NAME"
+          if [ -f CHANGELOG.md ]; then
+            NOTES_ARGS=(--notes-file CHANGELOG.md)
+          else
+            NOTES=$(python3 -c "import json; print(json.load(open('version.json')).get('notes',''))")
+            NOTES_ARGS=(--notes "$NOTES")
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG exists; replacing RiJi.apk"
+            gh release upload "$TAG" RiJi.apk --clobber
+          else
+            echo "Creating release $TAG"
+            gh release create "$TAG" RiJi.apk --title "日记 $TAG" "${NOTES_ARGS[@]}"
+          fi
