@@ -593,11 +593,7 @@ class AndroidBridge(private val activity: MainActivity) {
                         provider,
                         CancellationSignal(),
                         ContextCompat.getMainExecutor(context),
-                        object : Consumer<Location> {
-                            override fun accept(loc: Location?) {
-                                answer(loc)
-                            }
-                        }
+                        Consumer<Location> { loc -> answer(loc) }
                     )
                 } else {
                     @Suppress("DEPRECATION", "MissingPermission")
